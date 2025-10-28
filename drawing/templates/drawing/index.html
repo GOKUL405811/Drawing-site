@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Flexible Drawing App</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.0/fabric.min.js"></script>
+<style>
+body{margin:0;overflow:hidden;font-family:sans-serif;}
+.toolbar{
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  justify-content: center;
+  background: #fff;
+  padding: 12px 20px;
+  border-top-left-radius: 12px;
+  border-top-right-radius: 12px;
+  box-shadow: 0 4px 15px rgba(0,0,0,0.15);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  z-index: 1000;
+}
+.toolbar button{
+  padding:6px 12px;
+  border:none;
+  border-radius:8px;
+  background:#e9ecef;
+  cursor:pointer;
+  transition:0.2s;
+  position:relative;
+  font-size:14px;
+}
+.toolbar button.active{background:#0008fe;color:#fff;}
+.toolbar button:hover{background:#04d2fb;}
+.toolbar button:hover::after{
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: -30px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #333; color: #fff; padding: 3px 7px;
+  font-size:12px; border-radius:4px; white-space: nowrap;
+}
+.toolbar button.clicked {
+  background: #0008fe !important;
+  color: #000 !important;
+}
+.toolbar label{margin-left:5px;margin-right:2px;font-size:14px;}
+input[type=range]{width:80px;}
+input[type=color]{width:35px;height:25px;border:none;border-radius:4px;cursor:pointer;}
+canvas{display:block;}
+</style>
+</head>
+<body>
+<div class="toolbar">
+<button id="select" class="active" data-tooltip="Select">✋</button>
+<button id="line" data-tooltip="Line">📏</button>
+<button id="rect" data-tooltip="Rectangle">▭</button>
+<button id="circle" data-tooltip="Circle">⚪</button>
+<button id="pen" data-tooltip="Pen">🖊️</button>
+<button id="pencil" data-tooltip="Pencil">✏️</button>
+<button id="eraser" data-tooltip="Eraser">🧽</button>
+<button id="text" data-tooltip="Text">🔤</button>
+<button id="group" data-tooltip="Group">🗂️</button>
+<button id="ungroup" data-tooltip="Ungroup">🗃️</button>
+<button id="undo" data-tooltip="Undo">↩️</button>
+<button id="redo" data-tooltip="Redo">↪️</button>
+<button id="delete" data-tooltip="Delete">❌</button>
+<label>Border:</label><input type="color" id="strokeColor" value="#000000">
+<label>Fill:</label><input type="color" id="fillColor" value="#ff0000">
+<label>Pen:</label><input type="color" id="penColor" value="#0000ff">
+<label>Size:</label><input type="range" id="penSize" min="1" max="20" value="4">
+<label>Opacity:</label><input type="range" id="penOpacity" min="0.1" max="1" step="0.1" value="1">
+<button id="clear" data-tooltip="Clear">🗑️</button>
+<button id="saveImage" data-tooltip="Save Image">💾</button>
+<button id="saveJSON" data-tooltip="Save JSON">📄</button>
+<button id="loadJSON" data-tooltip="Load JSON">📂</button>
+<input type="file" id="loadFile" style="display:none;">
+</div>
+<canvas id="c"></canvas>
+<script>
+const canvas = new fabric.Canvas('c',{backgroundColor:'#fff',selection:true});
+canvas.setWidth(window.innerWidth);
+canvas.setHeight(window.innerHeight);
+
+let currentMode='select';
+let currentStroke='#000000';
+let currentFill='#ff0000';
+let currentPen='#0000ff';
+let currentSize=4;
+let currentOpacity=1;
+let drawingShape=null;
+let undoStack=[],redoStack=[];
+
+// Selection style
+canvas.selectionColor = 'rgba(0,0,0,0)';
+canvas.selectionBorderColor = 'black';
+canvas.selectionLineWidth = 1;
+canvas.selectionDashArray = [5,5];
+
+function setMode(mode){
+  currentMode=mode;
+  document.querySelectorAll('.toolbar button').forEach(b=>b.classList.remove('active'));
+  if(document.getElementById(mode)) document.getElementById(mode).classList.add('active');
+
+  if(mode==='pen'||mode==='pencil'||mode==='eraser'){
+    canvas.isDrawingMode=true;
+    canvas.freeDrawingBrush=new fabric.PencilBrush(canvas);
+    if(mode==='eraser'){
+      canvas.freeDrawingBrush.color='#ffffff';
+      canvas.freeDrawingBrush.width=currentSize*2;
+      canvas.freeDrawingBrush.opacity=1;
+    } else if(mode==='pen'){
+      canvas.freeDrawingBrush.color=currentPen;
+      canvas.freeDrawingBrush.width=currentSize;
+      canvas.freeDrawingBrush.opacity=currentOpacity;
+    } else if(mode==='pencil'){
+      canvas.freeDrawingBrush.color=currentPen;
+      canvas.freeDrawingBrush.width=Math.max(1,currentSize/2);
+      canvas.freeDrawingBrush.opacity=0.3*currentOpacity;
+    }
+  } else canvas.isDrawingMode=false;
+}
+
+// Button click flash effect
+document.querySelectorAll('.toolbar button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    btn.classList.add('clicked');
+    setTimeout(() => btn.classList.remove('clicked'), 300);
+  });
+});
+
+// Mode buttons
+['select','line','rect','circle','pen','pencil','eraser','text'].forEach(id=>{document.getElementById(id).onclick=()=>setMode(id);});
+
+// Color & size
+['strokeColor','fillColor','penColor'].forEach(id=>{
+  document.getElementById(id).onchange=e=>{
+    if(id==='strokeColor') currentStroke=e.target.value;
+    if(id==='fillColor') currentFill=e.target.value;
+    if(id==='penColor') currentPen=e.target.value;
+    if(canvas.isDrawingMode && (currentMode==='pen'||currentMode==='pencil')) canvas.freeDrawingBrush.color=currentPen;
+    const obj=canvas.getActiveObject();
+    if(obj){
+      if(obj.type==='text') obj.set({fill:currentFill});
+      else obj.set({stroke:currentStroke, fill:currentFill});
+      canvas.renderAll(); saveState();
+    }
+  };
+});
+
+document.getElementById('penSize').oninput=e=>{
+  currentSize=parseInt(e.target.value,10);
+  if(canvas.isDrawingMode) canvas.freeDrawingBrush.width=currentSize;
+  else {const obj=canvas.getActiveObject(); if(obj) obj.set({strokeWidth:currentSize}); canvas.renderAll(); saveState();}
+};
+document.getElementById('penOpacity').oninput=e=>{
+  currentOpacity=parseFloat(e.target.value);
+  if(canvas.isDrawingMode) canvas.freeDrawingBrush.opacity=currentOpacity;
+  const obj=canvas.getActiveObject();
+  if(obj){ obj.set({opacity:currentOpacity}); canvas.renderAll(); saveState();}
+};
+
+// Undo/Redo
+function saveState(){const json=canvas.toJSON(); undoStack.push(json); if(undoStack.length>50) undoStack.shift(); redoStack=[];}
+function undo(){if(undoStack.length>1){redoStack.push(undoStack.pop()); canvas.loadFromJSON(undoStack[undoStack.length-1],()=>canvas.renderAll());}}
+function redo(){if(redoStack.length>0){const state=redoStack.pop(); undoStack.push(state); canvas.loadFromJSON(state,()=>canvas.renderAll());}}
+document.getElementById('undo').onclick=undo;
+document.getElementById('redo').onclick=redo;
+
+// Group/Ungroup/Delete/Clear
+document.getElementById('group').onclick=()=>{const sel=canvas.getActiveObjects(); if(sel.length>1){canvas.discardActiveObject(); const group=new fabric.Group(sel,{selectable:true}); sel.forEach(o=>canvas.remove(o)); canvas.add(group); canvas.setActiveObject(group); canvas.renderAll(); saveState();}};
+document.getElementById('ungroup').onclick=()=>{const sel=canvas.getActiveObject(); if(sel && sel.type==='group'){sel.toActiveSelection(); canvas.remove(sel); canvas.renderAll(); saveState();}};
+document.getElementById('delete').onclick=()=>{const sel=canvas.getActiveObjects(); if(sel.length>0){sel.forEach(o=>canvas.remove(o)); canvas.discardActiveObject(); canvas.renderAll(); saveState();}};
+document.getElementById('clear').onclick=()=>{if(confirm('Clear entire canvas?')){canvas.clear(); canvas.backgroundColor='#fff'; saveState();}};
+
+// Drawing shapes
+canvas.on('mouse:down',function(opt){
+  const pointer=canvas.getPointer(opt.e); const x=pointer.x,y=pointer.y;
+  if(['line','rect','circle','text'].includes(currentMode)){
+    if(currentMode==='line'){drawingShape=new fabric.Line([x,y,x,y],{stroke:currentStroke, strokeWidth:currentSize, opacity:currentOpacity, selectable:true}); canvas.add(drawingShape);}
+    else if(currentMode==='rect'){drawingShape=new fabric.Rect({left:x,top:y,width:0,height:0,stroke:currentStroke, fill:currentFill, strokeWidth:currentSize, opacity:currentOpacity, strokeDashArray:[5,5]}); canvas.add(drawingShape);}
+    else if(currentMode==='circle'){drawingShape=new fabric.Circle({left:x,top:y,radius:0,stroke:currentStroke, fill:currentFill, strokeWidth:currentSize, opacity:currentOpacity, originX:'center', originY:'center'}); canvas.add(drawingShape);}
+    else if(currentMode==='text'){const textInput=prompt('Enter text:'); if(textInput){const text=new fabric.Text(textInput,{left:x,top:y,fill:currentFill,fontSize:24,opacity:currentOpacity}); text.on('mousedblclick',()=>{const t=prompt('Edit text:',text.text); if(t!==null) text.text=t; saveState();}); canvas.add(text); saveState();}}
+  }
+});
+canvas.on('mouse:move',function(opt){
+  if(drawingShape){const pointer=canvas.getPointer(opt.e); const x=pointer.x,y=pointer.y;
+    if(drawingShape.type==='line') drawingShape.set({x2:x,y2:y});
+    else if(drawingShape.type==='rect') drawingShape.set({width:x-drawingShape.left,height:y-drawingShape.top});
+    else if(drawingShape.type==='circle'){const cx=drawingShape.left,cy=drawingShape.top,r=Math.sqrt(Math.pow(x-cx,2)+Math.pow(y-cy,2)); drawingShape.set({radius:r});}
+    canvas.renderAll();
+  }
+});
+canvas.on('mouse:up',function(opt){if(drawingShape){if(drawingShape.type==='rect') drawingShape.set({strokeDashArray:[]}); saveState(); drawingShape=null;}});
+
+// Selection style
+canvas.on('object:selected',function(opt){
+  const obj=opt.target;
+  obj.set({borderColor:'black',cornerColor:'red',cornerSize:8,transparentCorners:false});
+  document.getElementById('penSize').value=obj.strokeWidth||2;
+  document.getElementById('penOpacity').value=obj.opacity||1;
+  document.getElementById('strokeColor').value=obj.stroke||'#000000';
+  document.getElementById('fillColor').value=obj.fill||'#ff0000';
+  document.getElementById('penColor').value=currentPen;
+});
+
+// Save Image
+document.getElementById('saveImage').onclick=()=>{
+  const dataURL = canvas.toDataURL({format:'png', multiplier:2});
+  const link = document.createElement('a');
+  link.href = dataURL;
+  link.download = 'drawing.png';
+  link.click();
+};
+
+// Save JSON
+document.getElementById('saveJSON').onclick=()=>{
+  const json = JSON.stringify(canvas.toJSON());
+  const blob = new Blob([json], {type:'application/json'});
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = 'canvas.json';
+  link.click();
+};
+
+// Load JSON
+document.getElementById('loadJSON').onclick=()=>{document.getElementById('loadFile').click();}
+document.getElementById('loadFile').onchange=function(e){
+  const file=e.target.files[0];
+  if(!file) return;
+  const reader=new FileReader();
+  reader.onload=function(f){
+    canvas.loadFromJSON(f.target.result,()=>{canvas.renderAll(); saveState();});
+  };
+  reader.readAsText(file);
+};
+
+setMode('select'); saveState();
+
+window.addEventListener('resize',()=>{
+  canvas.setWidth(window.innerWidth);
+  canvas.setHeight(window.innerHeight);
+  canvas.renderAll();
+});
+</script>
+</body>
+</html>
